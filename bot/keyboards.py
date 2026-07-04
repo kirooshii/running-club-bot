@@ -74,6 +74,14 @@ def broadcast_confirm_kb() -> InlineKeyboardMarkup:
     ])
 
 
+def cancel_week_confirm_kb() -> InlineKeyboardMarkup:
+    """Confirm/cancel cancelling the current week."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Да, отменить неделю", callback_data="cw:yes")],
+        [InlineKeyboardButton(text="Нет", callback_data="cw:no")],
+    ])
+
+
 def cancel_reply_kb() -> ReplyKeyboardMarkup:
     """Persistent bottom keyboard with the cancel button.
 

@@ -12,6 +12,7 @@ from .db import (
     REGISTERED,
     get_subscribed_users,
     get_users_by_status,
+    is_week_canceled,
     set_announced_week,
 )
 from .keyboards import cancel_kb, monday_kb
@@ -37,6 +38,9 @@ async def open_registration(bot: Bot) -> int:
 async def send_reminders(bot: Bot) -> int:
     """Send the Friday reminder to currently registered users only."""
     week = current_week_key()
+    if await is_week_canceled(week):
+        log.info("send_reminders week=%s skipped (week is cancelled)", week)
+        return 0
     text, photo = await resolve_message("reminder", week)
     kb = cancel_kb(week)
     users = await get_users_by_status(week, REGISTERED)

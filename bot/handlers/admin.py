@@ -14,12 +14,14 @@ from ..db import (
     get_text_photo,
     get_users_by_status,
     is_registration_open,
+    is_week_canceled,
+    set_canceled_week,
     set_capacity,
     set_text_photo,
     count_subscribed,
     week_stats,
 )
-from ..keyboards import broadcast_confirm_kb
+from ..keyboards import broadcast_confirm_kb, cancel_week_confirm_kb
 from ..scheduler import open_registration, send_reminders
 from ..texts import DEFAULT_TEXTS, get_text, reset_text, set_text
 from ..utils import broadcast, broadcast_photo, notify_waiting
@@ -52,6 +54,7 @@ HELP_TEXT = (
     "/resetphoto ключ — удалить прикреплённое фото\n"
     "/trigger_open — открыть запись (рассылка понедельника)\n"
     "/trigger_close — закрыть запись (без новых заявок)\n"
+    "/cancel_week — отменить неделю (закрыть запись + пропустить напоминания)\n"
     "/trigger_reminder — запустить напоминания\n"
 )
 
@@ -63,6 +66,8 @@ async def cmd_admin(message: Message) -> None:
     cap = await get_capacity()
     subs = await count_subscribed()
     status = "открыта" if await is_registration_open(week) else "закрыта"
+    if await is_week_canceled(week):
+        status += " (отменена)"
     info = (
         f"📊 Текущая неделя: {week}\n"
         f"📝 Запись: {status}\n"
@@ -189,6 +194,38 @@ async def cmd_trigger_close(message: Message) -> None:
         f"Новые заявки и «Занять место» больше не принимаются.\n"
         f"Зарегистрировано: {stats['registered']} · в ожидании: {stats['waiting']}."
     )
+
+
+@router.message(Command("cancel_week"), IsAdmin())
+async def cmd_cancel_week(message: Message) -> None:
+    week = current_week_key()
+    stats = await week_stats(week)
+    await message.answer(
+        f"Вы уверены, что хотите отменить неделю {week}?\n\n"
+        f"Запись будет закрыта, напоминания не будут отправлены.\n"
+        f"Сейчас зарегистрировано: {stats['registered']} чел.",
+        reply_markup=cancel_week_confirm_kb(),
+    )
+
+
+@router.callback_query(F.data == "cw:yes", IsAdmin())
+async def on_cancel_week_confirm(call: CallbackQuery) -> None:
+    week = current_week_key()
+    await clear_announced_week()
+    await set_canceled_week(week)
+    stats = await week_stats(week)
+    await call.message.edit_text(
+        f"🚫 Неделя {week} отменена.\n"
+        f"Запись закрыта, напоминания не будут отправлены.\n"
+        f"Зарегистрировано: {stats['registered']} · в ожидании: {stats['waiting']}."
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "cw:no", IsAdmin())
+async def on_cancel_week_deny(call: CallbackQuery) -> None:
+    await call.message.edit_text("Отмена недели отменена.")
+    await call.answer()
 
 
 @router.message(Command("trigger_reminder"), IsAdmin())

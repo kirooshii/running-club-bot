@@ -154,6 +154,22 @@ async def is_registration_open(week_key: str) -> bool:
 
 
 # --------------------------------------------------------------------------- #
+# canceled week tracking (skip reminders for a cancelled event)
+# --------------------------------------------------------------------------- #
+async def get_canceled_week() -> str | None:
+    return await get_setting("canceled_week")
+
+
+async def set_canceled_week(week_key: str) -> None:
+    await set_setting("canceled_week", week_key)
+
+
+async def is_week_canceled(week_key: str) -> bool:
+    """True if ``week_key`` is marked as cancelled (skip reminders)."""
+    return await get_canceled_week() == week_key
+
+
+# --------------------------------------------------------------------------- #
 # users
 # --------------------------------------------------------------------------- #
 async def ensure_user(user_id: int) -> None:
