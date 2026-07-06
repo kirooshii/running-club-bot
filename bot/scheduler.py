@@ -50,28 +50,35 @@ async def send_reminders(bot: Bot) -> int:
 
 
 def schedule_jobs(scheduler: AsyncIOScheduler, bot: Bot) -> None:
+    # Times are kept so the jobs below can be re-enabled by just uncommenting.
     mon_h, mon_m = config.monday_time
     fri_h, fri_m = config.friday_time
 
-    scheduler.add_job(
-        open_registration,
-        CronTrigger(
-            day_of_week="mon", hour=mon_h, minute=mon_m, timezone=config.timezone
-        ),
-        args=[bot],
-        id="open_registration",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        send_reminders,
-        CronTrigger(
-            day_of_week="fri", hour=fri_h, minute=fri_m, timezone=config.timezone
-        ),
-        args=[bot],
-        id="send_reminders",
-        replace_existing=True,
-    )
+    # Disabled 2026-07-06: no more automatic Monday/Friday broadcasts.
+    # To re-enable, uncomment the add_job block below.
+    # scheduler.add_job(
+    #     open_registration,
+    #     CronTrigger(
+    #         day_of_week="mon", hour=mon_h, minute=mon_m, timezone=config.timezone
+    #     ),
+    #     args=[bot],
+    #     id="open_registration",
+    #     replace_existing=True,
+    # )
+
+    # Disabled 2026-07-06: no more automatic Monday/Friday broadcasts.
+    # To re-enable, uncomment the add_job block below.
+    # scheduler.add_job(
+    #     send_reminders,
+    #     CronTrigger(
+    #         day_of_week="fri", hour=fri_h, minute=fri_m, timezone=config.timezone
+    #     ),
+    #     args=[bot],
+    #     id="send_reminders",
+    #     replace_existing=True,
+    # )
+
     log.info(
-        "scheduled jobs: Monday %02d:%02d, Friday %02d:%02d (%s)",
-        mon_h, mon_m, fri_h, fri_m, config.timezone,
+        "no cron jobs scheduled: automatic Monday/Friday broadcasts are disabled "
+        "(manual /trigger_open, /trigger_reminder, /trigger_close still work)"
     )

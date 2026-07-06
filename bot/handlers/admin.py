@@ -1,7 +1,10 @@
 """Admin commands. Accessible only to users in ADMIN_IDS."""
 from __future__ import annotations
 
+import asyncio
+
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramRetryAfter
 from aiogram.filters import Command, CommandObject, Filter
 from aiogram.types import CallbackQuery, Message
 
@@ -9,7 +12,9 @@ from ..config import config
 from ..db import (
     clear_announced_week,
     delete_text_photo,
+    get_batch_messages,
     get_capacity,
+    get_last_batch,
     get_subscribed_users,
     get_text_photo,
     get_users_by_status,
@@ -47,6 +52,8 @@ HELP_TEXT = (
     "/setcapacity N — изменить вместимость\n"
     "/broadcast текст — рассылка по подписчикам\n"
     "(или отправь фото с подписью — разошлём по кнопке)\n"
+    "/last_broadcast — показать последний batch_id + кол-во получателей\n"
+    "/delete_broadcast <batch_id> — удалить рассылку по записанному batch_id\n"
     "/texts — список редактируемых текстов\n"
     "/settext ключ текст — переопределить текст\n"
     "/resettext ключ — сбросить текст\n"
@@ -113,6 +120,82 @@ async def cmd_broadcast(message: Message, command: CommandObject) -> None:
     users = await get_subscribed_users()
     sent = await broadcast(message.bot, users, text)
     await message.answer(f"Отправлено {sent}/{len(users)} подписчикам.")
+
+
+@router.message(Command("last_broadcast"), IsAdmin())
+async def cmd_last_broadcast(message: Message) -> None:
+    """Show the most recent broadcast batch_id + recipient count.
+
+    Deletes nothing. Run this first to see the target before
+    ``/delete_broadcast <batch_id>``.
+    """
+    last = await get_last_batch()
+    if not last:
+        await message.answer(
+            "Рассылок пока не записано. "
+            "Бroadcast’ы, отправленные до появления трекинга, восстановить для "
+            "удаления нельзя — просто отправьте новое сообщение."
+        )
+        return
+    batch_id, count = last
+    await message.answer(
+        f"Последняя рассылка:\n"
+        f"• batch_id: {batch_id}\n"
+        f"• получателей: {count}\n\n"
+        f"Чтобы удалить её, отправь:\n"
+        f"/delete_broadcast {batch_id}"
+    )
+
+
+@router.message(Command("delete_broadcast"), IsAdmin())
+async def cmd_delete_broadcast(message: Message, command: CommandObject) -> None:
+    """Usage: /delete_broadcast <batch_id>
+
+    Deletes ONLY the messages whose ``(chat_id, message_id)`` pair is on record
+    for ``batch_id`` in ``sent_messages``. No scanning, no guessing, no
+    offsets, no dummy-message fallback. If a delete fails for a given chat
+    (already gone, blocked, >48h old, etc.), it is skipped and counted as
+    failed — never guessed.
+    """
+    arg = (command.args or "").strip()
+    if not arg.isdigit():
+        await message.answer(
+            "Использование: /delete_broadcast <batch_id>\n"
+            "Сначала посмотри нужный batch_id: /last_broadcast"
+        )
+        return
+    batch_id = int(arg)
+    targets = await get_batch_messages(batch_id)
+    if not targets:
+        await message.answer(
+            f"batch_id {batch_id} не найден (или для него ничего не записано). "
+            "Ничего не удалено."
+        )
+        return
+
+    bot = message.bot
+    deleted = 0
+    failed = 0
+    for chat_id, msg_id in targets:
+        try:
+            await bot.delete_message(chat_id, msg_id)
+            deleted += 1
+        except TelegramRetryAfter as exc:
+            await asyncio.sleep(exc.retry_after)
+            try:
+                await bot.delete_message(chat_id, msg_id)
+                deleted += 1
+            except Exception:
+                failed += 1
+        except Exception:
+            # Already deleted / blocked / too old / chat not found — skip, never guess.
+            failed += 1
+        await asyncio.sleep(0.05)
+
+    await message.answer(
+        f"Удалено {deleted}/{len(targets)}. "
+        f"Не удалось: {failed} (пропущено, без угадываний)."
+    )
 
 
 @router.message(Command("texts"), IsAdmin())

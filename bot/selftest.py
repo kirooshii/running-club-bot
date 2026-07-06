@@ -22,6 +22,7 @@ _TMP_DB = tempfile.mktemp(suffix=".db")
 os.environ.setdefault("DATABASE_PATH", _TMP_DB)
 
 from aiogram.types import InlineKeyboardMarkup  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
 
 from bot import config  # noqa: E402
 config.db_path = _TMP_DB
@@ -39,14 +40,22 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 
 class FakeBot:
-    """Captures every send_message call so we can assert who got what."""
+    """Captures every send_message call so we can assert who got what.
+
+    ``send_message`` returns an object with a ``message_id`` attribute, mirroring
+    aiogram's real ``Message`` return value, so ``safe_send`` can record each
+    send in ``sent_messages`` for explicit (never heuristic) deletion tracking.
+    """
 
     def __init__(self) -> None:
         self.sent: list[dict] = []
+        self._next_id = 1
 
     async def send_message(self, chat_id, text, reply_markup=None, **_):
+        msg_id = self._next_id
+        self._next_id += 1
         self.sent.append({"to": chat_id, "text": text, "kb": reply_markup})
-        return True
+        return SimpleNamespace(message_id=msg_id)
 
     def to(self, user_id: int) -> list[dict]:
         return [m for m in self.sent if m["to"] == user_id]
@@ -71,6 +80,20 @@ async def run() -> None:
         all(isinstance(m["kb"], InlineKeyboardMarkup) for m in bot.sent),
     )
     check("week is announced", await db.get_announced_week() == WEEK)
+
+    # --- monday broadcast is recorded for explicit, non-heuristic deletion --
+    last_batch = await db.get_last_batch()
+    check(
+        "monday batch recorded",
+        last_batch is not None and last_batch[1] == 5,
+        f"last_batch={last_batch}",
+    )
+    batch_msgs = await db.get_batch_messages(last_batch[0])
+    check(
+        "batch has 5 distinct recorded pairs",
+        len(batch_msgs) == 5 and len({m for _, m in batch_msgs}) == 5,
+        f"len={len(batch_msgs)}",
+    )
 
     # --- registration fills up to capacity, rest go to waiting -------------
     check("u1 register", await db.register_user(1, WEEK) == "registered")
@@ -135,6 +158,16 @@ async def run() -> None:
     await db.set_announced_week("1999-01-04")  # stale week
     relayed_stale = await maybe_relay_announcement(bot, 998)
     check("relay skips when not current week", relayed_stale is False)
+
+    # --- one-off safe_send is recorded with no batch (get_last_message) ------
+    last_msg = await db.get_last_message(999)
+    check(
+        "get_last_message returns recorded id",
+        last_msg is not None and isinstance(last_msg[0], int),
+        f"{last_msg}",
+    )
+    last_msg_missing = await db.get_last_message(123456789)
+    check("get_last_message None for unknown chat", last_msg_missing is None)
 
     # --- open / close registration ----------------------------------------
     await db.set_announced_week(WEEK)

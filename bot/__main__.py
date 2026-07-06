@@ -32,6 +32,9 @@ async def main() -> None:
     async def on_startup(bot: Bot) -> None:
         await init_db()
         await seed_settings()
+        # Cron jobs are currently disabled inside schedule_jobs() — the
+        # automatic Monday/Friday broadcasts are off. Manual admin commands
+        # (/trigger_open, /trigger_reminder, /trigger_close) still work.
         schedule_jobs(scheduler, bot)
         scheduler.start()
         log.info("Bot started. Admins=%s", config.admin_ids or "<none>")

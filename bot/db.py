@@ -45,6 +45,18 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS sent_messages (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id    INTEGER,        -- NULL for one-off sends, shared ID for broadcasts
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,
+    kind        TEXT    NOT NULL,  -- e.g. 'broadcast', 'safe_send', 'notify_waiting'
+    created_at  TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sent_batch ON sent_messages (batch_id);
+CREATE INDEX IF NOT EXISTS idx_sent_chat  ON sent_messages (chat_id);
 """
 
 _lock = asyncio.Lock()
@@ -382,3 +394,81 @@ async def week_stats(week_key: str) -> dict[str, int]:
             "cancelled": await _count_status(week_key, CANCELLED, db),
         }
         return result
+
+
+# --------------------------------------------------------------------------- #
+# sent-message tracking (for explicit, never heuristic, deletion)
+# --------------------------------------------------------------------------- #
+async def start_batch() -> int:
+    """Allocate and return a new, unique batch id.
+
+    Does not insert any ``sent_messages`` row — it only reserves an id so that
+    every message in a broadcast can be recorded under the same batch_id. Uses
+    a monotonic counter in the ``settings`` table so ids never collide, even if
+    two broadcasts start in the same millisecond.
+    """
+    async with _lock, _connect() as db:
+        cur = await db.execute("SELECT value FROM settings WHERE key = 'next_batch_id'")
+        row = await cur.fetchone()
+        next_id = int(row[0]) if row else 1
+        await db.execute(
+            "INSERT INTO settings(key, value) VALUES ('next_batch_id', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(next_id + 1),),
+        )
+        await db.commit()
+        return next_id
+
+
+async def record_sent_message(
+    chat_id: int, message_id: int, kind: str, batch_id: int | None = None,
+) -> None:
+    """Record a sent message so it can later be deleted explicitly by batch_id.
+
+    ``batch_id`` is ``None`` for one-off sends and shared across a whole
+    broadcast. Deletion commands must only ever use rows written here — never a
+    guessed/inferred message_id.
+    """
+    async with _connect() as db:
+        await db.execute(
+            "INSERT INTO sent_messages(batch_id, chat_id, message_id, kind, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (batch_id, chat_id, message_id, kind, _now()),
+        )
+        await db.commit()
+
+
+async def get_batch_messages(batch_id: int) -> list[tuple[int, int]]:
+    """Return ``[(chat_id, message_id), ...]`` recorded for ``batch_id``."""
+    async with _connect() as db:
+        cur = await db.execute(
+            "SELECT chat_id, message_id FROM sent_messages WHERE batch_id = ? "
+            "ORDER BY id",
+            (batch_id,),
+        )
+        return [(row[0], row[1]) for row in await cur.fetchall()]
+
+
+async def get_last_batch() -> tuple[int, int] | None:
+    """Return ``(batch_id, recipient_count)`` for the most recent broadcast,
+    or ``None`` if no broadcast has been recorded yet."""
+    async with _connect() as db:
+        cur = await db.execute(
+            "SELECT batch_id, COUNT(*) FROM sent_messages "
+            "WHERE batch_id IS NOT NULL "
+            "GROUP BY batch_id ORDER BY MAX(id) DESC LIMIT 1"
+        )
+        row = await cur.fetchone()
+        return (row[0], row[1]) if row else None
+
+
+async def get_last_message(chat_id: int) -> tuple[int] | None:
+    """Most recent recorded message_id for ``chat_id`` as a 1-tuple, or ``None``."""
+    async with _connect() as db:
+        cur = await db.execute(
+            "SELECT message_id FROM sent_messages WHERE chat_id = ? "
+            "ORDER BY id DESC LIMIT 1",
+            (chat_id,),
+        )
+        row = await cur.fetchone()
+        return (row[0],) if row else None
