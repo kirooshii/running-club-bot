@@ -23,6 +23,8 @@ from ..db import (
     set_canceled_week,
     set_capacity,
     set_text_photo,
+    set_text_video,
+    VIDEO_PREFIX,
     count_subscribed,
     week_stats,
 )
@@ -57,8 +59,8 @@ HELP_TEXT = (
     "/texts — список редактируемых текстов\n"
     "/settext ключ текст — переопределить текст\n"
     "/resettext ключ — сбросить текст\n"
-    "/setphoto ключ — прикрепить фото к тексту (затем отправь фото)\n"
-    "/resetphoto ключ — удалить прикреплённое фото\n"
+    "/setphoto ключ — прикрепить фото или видео к тексту (затем отправь его)\n"
+    "/resetphoto ключ — удалить прикреплённое фото/видео\n"
     "/trigger_open — открыть запись (рассылка понедельника)\n"
     "/trigger_close — закрыть запись (без новых заявок)\n"
     "/cancel_week — отменить неделю (закрыть запись + пропустить напоминания)\n"
@@ -202,13 +204,13 @@ async def cmd_delete_broadcast(message: Message, command: CommandObject) -> None
 async def cmd_texts(message: Message) -> None:
     lines = []
     for key in sorted(DEFAULT_TEXTS):
-        photo = await get_text_photo(key)
-        marker = " 🖼" if photo else ""
+        media = await get_text_photo(key)
+        marker = (" 🎬" if media.startswith(VIDEO_PREFIX) else " 🖼") if media else ""
         lines.append(f"{key}{marker}")
     await message.answer(
         f"Редактируемые тексты:\n" + "\n".join(lines) + "\n\n"
         "Пример: /settext welcome Привет!\n"
-        "/setphoto ключ — прикрепить фото"
+        "/setphoto ключ — прикрепить фото или видео"
     )
 
 
@@ -247,7 +249,7 @@ async def cmd_setphoto(message: Message, command: CommandObject) -> None:
         await message.answer(f"Неизвестный ключ «{key}». Список: /texts")
         return
     _pending_setphoto[message.from_user.id] = key
-    await message.answer(f"Отправь фото для текста «{key}» (с подписью или без).")
+    await message.answer(f"Отправь фото или видео для текста «{key}».")
 
 
 @router.message(Command("resetphoto"), IsAdmin())
@@ -257,7 +259,7 @@ async def cmd_resetphoto(message: Message, command: CommandObject) -> None:
         await message.answer(f"Неизвестный ключ «{key}». Список: /texts")
         return
     await delete_text_photo(key)
-    await message.answer(f"Фото для «{key}» удалено.")
+    await message.answer(f"Фото/видео для «{key}» удалено.")
 
 
 @router.message(Command("trigger_open"), IsAdmin())
@@ -347,6 +349,33 @@ async def on_admin_photo(message: Message) -> None:
     _pending_photo[admin_id] = {"file_id": file_id, "caption": caption}
     preview = (caption + "\n\n" if caption else "") + "📩 Разослать это фото всем подписчикам?"
     await message.answer(preview, reply_markup=broadcast_confirm_kb())
+
+
+# video handler: only attaches a video to a text (no video broadcast flow).
+@router.message(F.video, IsAdmin())
+async def on_admin_video(message: Message) -> None:
+    file_id = message.video.file_id
+    caption = message.caption or ""
+    admin_id = message.from_user.id
+
+    # Inline "/setphoto key" in the video caption, or the two-step flow.
+    if caption.startswith("/setphoto"):
+        parts = caption.split(maxsplit=1)
+        key = parts[1].strip() if len(parts) > 1 else ""
+        _pending_setphoto.pop(admin_id, None)
+    else:
+        key = _pending_setphoto.pop(admin_id, None) or ""
+
+    if not key:
+        await message.answer(
+            "Чтобы прикрепить видео к тексту: /setphoto ключ, затем отправь видео."
+        )
+        return
+    if key not in DEFAULT_TEXTS:
+        await message.answer(f"Неизвестный ключ «{key}». Список: /texts")
+        return
+    await set_text_video(key, file_id)
+    await message.answer(f"Видео прикреплено к «{key}».")
 
 
 @router.callback_query(F.data == "bc:yes", IsAdmin())

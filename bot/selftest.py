@@ -57,6 +57,20 @@ class FakeBot:
         self.sent.append({"to": chat_id, "text": text, "kb": reply_markup})
         return SimpleNamespace(message_id=msg_id)
 
+    async def _send_media(self, kind, chat_id, file_id, caption=None, reply_markup=None, **_):
+        msg_id = self._next_id
+        self._next_id += 1
+        self.sent.append({
+            "to": chat_id, "text": caption, "kb": reply_markup, kind: file_id,
+        })
+        return SimpleNamespace(message_id=msg_id)
+
+    async def send_photo(self, chat_id, photo, **kw):
+        return await self._send_media("photo", chat_id, photo, **kw)
+
+    async def send_video(self, chat_id, video, **kw):
+        return await self._send_media("video", chat_id, video, **kw)
+
     def to(self, user_id: int) -> list[dict]:
         return [m for m in self.sent if m["to"] == user_id]
 
@@ -155,6 +169,25 @@ async def run() -> None:
     bot.sent.clear()
     relayed = await maybe_relay_announcement(bot, 999)
     check("relay sends card when announced", relayed is True and len(bot.to(999)) == 1)
+
+    # --- text media: monday_open with a photo, then with a video -----------
+    await db.set_text_photo("monday_open", "PHOTO_ID")
+    bot.sent.clear()
+    await maybe_relay_announcement(bot, 997)
+    m = bot.to(997)
+    check("monday_open sent as photo", len(m) == 1 and m[0].get("photo") == "PHOTO_ID")
+    await db.set_text_video("monday_open", "VIDEO_ID")
+    bot.sent.clear()
+    await maybe_relay_announcement(bot, 997)
+    m = bot.to(997)
+    check(
+        "monday_open sent as video with caption + keyboard",
+        len(m) == 1 and m[0].get("video") == "VIDEO_ID" and "photo" not in m[0]
+        and m[0]["text"] and isinstance(m[0]["kb"], InlineKeyboardMarkup),
+        f"{m}",
+    )
+    await db.delete_text_photo("monday_open")
+
     await db.set_announced_week("1999-01-04")  # stale week
     relayed_stale = await maybe_relay_announcement(bot, 998)
     check("relay skips when not current week", relayed_stale is False)

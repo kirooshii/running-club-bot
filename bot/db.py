@@ -126,14 +126,26 @@ async def set_capacity(value: int) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# text photos (file_id stored per text key)
+# text media (file_id stored per text key)
+#
+# A plain value is a photo file_id (the original format). A video is stored
+# as ``VIDEO_PREFIX + file_id``; Telegram file_ids never contain ":", so the
+# prefix is unambiguous and existing photo rows keep working unchanged.
 # --------------------------------------------------------------------------- #
+VIDEO_PREFIX = "video:"
+
+
 async def get_text_photo(key: str) -> str | None:
+    """Return the attached media for ``key`` (photo file_id or video-prefixed)."""
     return await get_setting(f"photo:{key}")
 
 
 async def set_text_photo(key: str, file_id: str) -> None:
     await set_setting(f"photo:{key}", file_id)
+
+
+async def set_text_video(key: str, file_id: str) -> None:
+    await set_setting(f"photo:{key}", VIDEO_PREFIX + file_id)
 
 
 async def delete_text_photo(key: str) -> None:

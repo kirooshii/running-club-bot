@@ -8,6 +8,7 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 
 from .db import (
+    VIDEO_PREFIX,
     WAITING,
     get_announced_week,
     get_text_photo,
@@ -27,14 +28,20 @@ async def safe_send(
     bot: Bot, user_id: int, text: str, reply_markup=None, photo: str | None = None,
     *, kind: str = "safe_send", batch_id: int | None = None,
 ) -> bool:
-    """Send a message (or photo+keyboard with caption); on ``Forbidden`` mark
-    the user unsubscribed.
+    """Send a message (or photo/video+keyboard with caption); on ``Forbidden``
+    mark the user unsubscribed. ``photo`` is the text's attached media: a photo
+    file_id, or ``VIDEO_PREFIX + file_id`` for a video.
 
     On success the sent message is recorded in ``sent_messages`` (with
     ``batch_id`` when part of a broadcast) so it can later be deleted
     explicitly — never by guessing a message_id.
     """
     async def _send():
+        if photo and photo.startswith(VIDEO_PREFIX):
+            return await bot.send_video(
+                user_id, photo[len(VIDEO_PREFIX):], caption=text,
+                reply_markup=reply_markup, parse_mode="HTML", supports_streaming=True,
+            )
         if photo:
             return await bot.send_photo(
                 user_id, photo, caption=text, reply_markup=reply_markup, parse_mode="HTML"

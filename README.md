@@ -122,6 +122,7 @@ Restricted to users in `ADMIN_IDS`:
 | `/setcapacity <N>` | Change capacity live; if raised, notify waiting users |
 | `/broadcast <text>` | Message all subscribers |
 | *(send a photo)* | Broadcast a photo (with optional caption) via a confirm button |
+| `/setphoto <key>` + *(send a photo or video)* | Attach a photo or video to a text; it's sent with the text as its caption (max 1024 chars) |
 | `/texts` | List editable text keys |
 | `/settext <key> <text>` | Override a message text (e.g. `/settext reminder ...`) |
 | `/resettext <key>` | Restore a text to its default |
